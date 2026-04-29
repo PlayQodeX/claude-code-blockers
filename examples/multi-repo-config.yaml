@@ -1,31 +1,40 @@
 # Example /blockers config for a monorepo with multiple apps.
 # This is the Atlas Labs pattern: 8 apps under one workspace, each
-# with its own .env file convention. Copy to
-# <workspace-root>/blockers.config.yaml and edit to match your apps.
+# with its own .env file convention and a unique 2-letter prefix
+# for blocker ids. Copy to <workspace-root>/blockers.config.yaml
+# and edit to match your apps.
 
 apps:
   - key: ledger
+    prefix: LD
     path: ./ledger
     envFile: ./ledger/.env
   - key: admin
+    prefix: AM
     path: ./admin
     envFile: ./admin/.env.local
   - key: auth
+    prefix: AU
     path: ./auth
     envFile: ./auth/.env
   - key: docs
+    prefix: DC
     path: ./docs
     envFile: ./docs/.env.local
   - key: home
+    prefix: HM
     path: ./home
     envFile: ./home/.env.local
   - key: systems
+    prefix: SY
     path: ./systems
     envFile: ./systems/.env
   - key: lms
+    prefix: LM
     path: ./lms
     envFile: ./lms/.env
   - key: kpi
+    prefix: KP
     path: ./kpi
     envFile: ./kpi/.env
 

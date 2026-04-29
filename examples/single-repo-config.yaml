@@ -3,6 +3,7 @@
 
 apps:
   - key: app
+    prefix: AP        # 2-letter UPPERCASE prefix for blocker ids (AP-0001, AP-0002, ...)
     path: .
     envFile: ./.env
 

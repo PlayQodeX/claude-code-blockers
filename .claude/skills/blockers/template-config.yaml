@@ -2,24 +2,36 @@
 #
 # Copy this file to <workspace-root>/blockers.config.yaml and edit
 # the `apps` list to match your workspace. The /blockers skill reads
-# this on every invocation to validate blocker entries and to locate
-# env files when running `/blockers check`.
+# this on every invocation to validate blocker entries, locate env
+# files when running `/blockers check`, and allocate numerical ids.
 
 apps:
   # Each entry maps an app key (used in blocker `app:` fields) to its
-  # repo path (relative to workspace root) and its env file (also
-  # relative to workspace root). Add one entry per app/repo.
+  # repo path (relative to workspace root), its env file (also
+  # relative to workspace root), and a 2-letter UPPERCASE prefix
+  # used for numerical blocker ids (e.g. AP-0001 for the first
+  # blocker filed under app key `app`).
+  #
+  # Prefix rules:
+  #   - exactly 2 letters, A-Z
+  #   - must be unique across all apps in the workspace
+  #   - immutable once chosen (changing breaks existing ids)
   - key: app
+    prefix: AP
     path: .
     envFile: ./.env
+
   # Multi-repo example:
   # - key: ledger
+  #   prefix: LD
   #   path: ./ledger
   #   envFile: ./ledger/.env
   # - key: admin
+  #   prefix: AM
   #   path: ./admin
   #   envFile: ./admin/.env.local
   # - key: auth
+  #   prefix: AU
   #   path: ./auth
   #   envFile: ./auth/.env
 

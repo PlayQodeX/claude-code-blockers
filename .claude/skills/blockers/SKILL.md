@@ -1,6 +1,6 @@
 ---
 name: blockers
-description: Track external blockers that need user input (API keys, scope decisions, vendor selections, CPA reviews) outside the chat. Use when the user runs /blockers, /blockers <id>, /blockers resolved, /blockers add, or /blockers check. Also surface this skill proactively when a workstream is parked because of a missing key, a deferred architecture decision, or any "needs founder input" condition — offer to register it as a blocker.
+description: Track external blockers that need user input (API keys, scope decisions, vendor selections, CPA reviews) outside the chat. Use when the user runs /blockers, /blockers <id-or-name>, /blockers resolved, /blockers add, or /blockers check. Also surface this skill proactively when a workstream is parked because of a missing key, a deferred architecture decision, or any "needs founder input" condition — offer to register it as a blocker.
 ---
 
 # /blockers — workspace blocker registry
@@ -15,11 +15,50 @@ A workspace-scoped registry for things the assistant cannot resolve on its own �
 
 | Path | Purpose | Editable by skill? |
 |---|---|---|
-| `<workspace-root>/blockers.md` | The registry. Hand-seeded once; the skill flips status fields as items resolve. | Yes — status fields and `resolvedAt` only. Never overwrites the body. |
-| `<workspace-root>/blockers.config.yaml` | Workspace setup (apps, env file paths). Created once at install. | Read-only after install. |
+| `<workspace-root>/blockers.md` | The registry. Hand-seeded once; the skill flips status fields and updates `daysOpen` on every read. | Yes — `status`, `resolvedAt`, and `daysOpen` only. Never overwrites the body. |
+| `<workspace-root>/blockers.config.yaml` | Workspace setup (apps, env file paths, app prefixes). Created once at install. | Read-only after install. |
 | `<app>/.env`, `<app>/.env.local`, `<app>/.env.example` | Source of truth for resolved env-var blockers. | Read-only. The skill never writes secrets to any file. |
 
 **Path resolution.** The skill always operates at the workspace root (the directory that contains `blockers.md`). If `blockers.md` is missing, the skill prompts the user to copy `.claude/skills/blockers/template-blockers.md` to the workspace root and `.claude/skills/blockers/template-config.yaml` to `blockers.config.yaml`.
+
+---
+
+## Blocker fields
+
+Every blocker carries these fields:
+
+| Field | Required? | Type | Purpose |
+|---|---|---|---|
+| `id` | yes | string | Numerical app-prefixed identifier, e.g. `LD-0001` (Ledger blocker #1). Auto-allocated by `/blockers add` per-app. |
+| `name` | yes | string (slug) | Human-readable slug, e.g. `stripe-sandbox-keys`. Used in URLs, log lines, and `dependsOn` references. |
+| `title` | yes | string | One-line description shown in cards. |
+| `app` | yes | string | App key from `blockers.config.yaml`. |
+| `type` | yes | enum | `env-var` \| `architecture-decision` \| `scope-decision` \| `external-engagement` \| `provider-port` |
+| `urgency` | yes | enum | `P0` \| `P1` \| `P2` \| `P3` (see below) |
+| `status` | yes | enum | `unresolved` \| `resolved-detected` \| `resolved-confirmed` \| `superseded` \| `wontfix` |
+| `date` | yes | ISO date | Date the blocker was added/identified (`YYYY-MM-DD`). Set once at registration; never edited. |
+| `daysOpen` | derived | integer | Days from `date` to today (computed live by the skill on every render; not persisted as the source of truth — `date` is). For `resolved-confirmed` blockers, days from `date` to `resolvedAt`. |
+| `workstreams` | yes | string[] | Workstream IDs gated by this blocker. |
+| `envVars` | yes for `env-var` | string[] | Env var names to drop into the configured env file. Never values. |
+| `source` | optional | string | Pointer to the plan/doc that scoped this blocker. |
+| `unblocks` | yes | string | Free-text. What work proceeds once resolved. |
+| `needed` | yes | string | Free-text. What the user has to do/find/decide. |
+| `notes` | optional | string | Free-text. |
+| `dependsOn` | optional | string[] | Names (not numerical ids) of other blockers that must resolve first. |
+| `resolvedAt` | optional | ISO datetime | Set on transition to `resolved-confirmed`. |
+
+### Urgency scale (P0 highest)
+
+- **P0** — Critical. Production blocked, money on the line, or cannot ship anything until resolved.
+- **P1** — High. Blocks a workstream that's active or near-term (current quarter).
+- **P2** — Medium. Blocks a planned workstream (next quarter or two).
+- **P3** — Low. Blocks future / nice-to-have work; safe to defer indefinitely.
+
+### Numerical id format
+
+`<PREFIX>-<NNNN>` where `<PREFIX>` is the 2-letter (uppercase) prefix declared per-app in `blockers.config.yaml`, and `<NNNN>` is a zero-padded 4-digit sequence number unique within that prefix. Example: `LD-0001`, `LD-0002`, `AU-0001`, `AM-0001`.
+
+Allocation: `/blockers add` auto-assigns the next available number for the chosen app. The user never types the numerical id when adding; it's deterministic.
 
 ---
 
@@ -27,47 +66,56 @@ A workspace-scoped registry for things the assistant cannot resolve on its own �
 
 ### `/blockers` (no args)
 
-Default action. Print the table view of every **unresolved** blocker. One row per blocker:
+Default action. Print the table view of every **unresolved** blocker, sorted by urgency (P0 first), then by `daysOpen` desc within each urgency band (older = higher).
 
 ```
-ID                              APP        TYPE                  WORKSTREAMS BLOCKED          STATUS
-W2.2.4-stripe-keys              auth       env-var               W2.2.4, W3.3.4, W3.3.5...    unresolved
-W1.2.4-truelayer                ledger     env-var               W1.2.4 (TrueLayer)            unresolved
+ID         NAME                            APP        URGENCY  TYPE                 DAYS  WORKSTREAMS BLOCKED
+LD-0006    advisor-portal-architecture     ledger     P1       architecture-dec.    14    W4.4.3
+AU-0001    stripe-sandbox-keys             auth       P1       env-var              14    W2.2.4
+LD-0007    cpa-review-engagement           ledger     P1       external-engagement  14    W1.3
+AU-0005    vip-tier-thresholds-final       auth       P1       scope-decision       14    W0.5
+LD-0004    plaid-production-keys           ledger     P2       env-var              14    W1.2.7
 ...
 ```
 
-After the table, print a one-line summary: `N unresolved · M resolved-detected (awaiting confirmation) · K resolved`. End with: `Run /blockers <id> to focus one, or /blockers resolved to see the resolved log.`
+After the table: `N unresolved (P0: x, P1: y, P2: z, P3: w) · M resolved-detected · K resolved`.
+End with: `Run /blockers <id-or-name> to focus one, or /blockers resolved to see the resolved log.`
 
-### `/blockers <id>`
+Both `LD-0006` and `advisor-portal-architecture` resolve to the same blocker — the skill accepts either form for `<id-or-name>` arguments.
 
-Focus one blocker. Display the full card (see "Display format" below). Then **interactively resolve based on type**:
+### `/blockers <id-or-name>`
 
-- **`env-var` type:** confirm the env vars listed are now in the named env file. Run `/blockers check` against this single id (grep the env file for each var name). If all present → mark `resolved-detected` + ask user to confirm. If any missing → tell the user exactly which file + which var name to add. **NEVER prompt the user to paste the secret value into the chat. NEVER write the secret to any file.**
-- **`architecture-decision` / `scope-decision` type:** prompt the user inline for the decision. The answer IS the resolution and gets persisted to the registry.
-- **`external-engagement` type:** record the engagement status (e.g. "engaged with KPMG UK 2026-04-30, expected memo 2026-06-15"). Resolution timeline lives in the notes, not in the status field — these blockers stay `unresolved` until the deliverable lands.
-- **`provider-port` type:** record where the provider keys live (env var name + file path) + that the port itself is mechanical work the next session can pick up.
+Focus one blocker. Display the full card (see "Display format"). Then **interactively resolve based on type**:
 
-After any state change, append a one-line entry to the `## Resolution log` section at the bottom of `blockers.md` with timestamp + actor (`user`) + `id` + new status + brief reason.
+- **`env-var`:** confirm the env vars listed are now in the named env file. Run `/blockers check` against this single id (grep the env file for each var name). If all present → mark `resolved-detected` + ask user to confirm. If any missing → tell the user exactly which file + which var name to add. **NEVER prompt the user to paste the secret value into the chat. NEVER write the secret to any file.**
+- **`architecture-decision` / `scope-decision`:** prompt the user inline for the decision. The answer IS the resolution and gets persisted to the registry.
+- **`external-engagement`:** record the engagement status (e.g. "engaged with KPMG UK 2026-04-30, expected memo 2026-06-15"). Resolution timeline lives in the notes, not in the status field — these blockers stay `unresolved` until the deliverable lands.
+- **`provider-port`:** record where the provider keys live (env var name + file path) + that the port itself is mechanical work the next session can pick up.
+
+After any state change, append a one-line entry to the `## Resolution log` section at the bottom of `blockers.md` with timestamp + actor (`user`) + `id` + `name` + new status + brief reason.
 
 ### `/blockers resolved`
 
-Show the resolved log — the bottom section of `blockers.md`. Read-only; no prompts. Useful for sanity-checking what was unblocked when.
+Show the resolved log — the bottom section of `blockers.md`. Read-only; no prompts. Useful for sanity-checking what was unblocked when. Each row shows `daysOpen` at the time of resolution (not live).
 
 ### `/blockers add`
 
 Interactive add-a-new-blocker flow. Prompt for each field in order:
 
-1. `id` (required, slug — typically `W<workstream>-<short-name>` or `<topic>-<artifact>`)
+1. `name` (required, slug — typically `<short-name>` or `W<workstream>-<short-name>`)
 2. `title` (required)
-3. `app` (required — must match a key in `blockers.config.yaml`)
+3. `app` (required — must match a key in `blockers.config.yaml`; the skill auto-derives the numerical id from the app's prefix + next available sequence number)
 4. `type` (required — one of: `env-var`, `architecture-decision`, `scope-decision`, `external-engagement`, `provider-port`)
-5. `workstreams` (comma-separated workstream IDs that this blocker gates)
-6. For `env-var`: list of env var names (one per line, blank to finish)
-7. For `architecture-decision` / `scope-decision`: the decision being asked for
-8. For `external-engagement`: engagement type + counterparty (e.g. "CPA review, UK Big Four")
-9. `needed` (free text — what the user has to do/find/decide)
-10. `unblocks` (free text — what work proceeds once this resolves)
-11. `notes` (optional)
+5. `urgency` (required — `P0` / `P1` / `P2` / `P3`)
+6. `workstreams` (comma-separated workstream IDs that this blocker gates)
+7. For `env-var`: list of env var names (one per line, blank to finish)
+8. For `architecture-decision` / `scope-decision`: the decision being asked for
+9. For `external-engagement`: engagement type + counterparty (e.g. "CPA review, UK Big Four")
+10. `needed` (free text — what the user has to do/find/decide)
+11. `unblocks` (free text — what work proceeds once this resolves)
+12. `notes` (optional)
+
+Auto-set: `id` (next available `<prefix>-<NNNN>` for the named app), `date` (today), `status` (`unresolved`).
 
 After confirmation, append a new YAML block to `blockers.md` under the `## Blockers` section.
 
@@ -81,7 +129,7 @@ Pure scan, no prompts. For every `env-var` blocker:
 
 Print a delta report: `2 blockers transitioned to resolved-detected, 0 stayed unresolved, 1 blocker has missing env file (auth/.env not found)`.
 
-**Never reports the values of env vars** — only their presence. The output goes to the chat; treat it as a one-off audit.
+**Never reports the values of env vars** — only their presence. Output goes to the chat; treat it as a one-off audit.
 
 ---
 
@@ -95,8 +143,9 @@ Print a delta report: `2 blockers transitioned to resolved-detected, 0 stayed un
    When refused, tell the user: "drop that into `<app>/<env-file>` directly, then run `/blockers check`."
 2. **Auto-detected resolution is provisional.** `resolved-detected` is the auto state; only the user's explicit confirmation flips it to `resolved-confirmed`. A stray env var should never silently mark a blocker done.
 3. **Never delete a blocker from `blockers.md`.** Resolution is a status flip + log append, not a deletion. The audit trail is load-bearing.
-4. **Cross-app aware display.** Always show the `app` field in the table view AND the focused-card view. A blocker that affects multiple apps lists each one separated by ` + ` (e.g. `auth + admin`).
-5. **Lifecycle integration:** when a blocker resolves to `resolved-confirmed`, scan `blockers.md` for any other blockers whose `dependsOn` field references the resolved id, and list them as "now potentially unblocked." Then offer to open the next round of work that the unblocked workstream(s) cover. Do NOT touch `wealth-migration.md` or any other plan file from this skill — surfacing the next step is enough; the user runs the actual work through normal session flow.
+4. **Numerical ids are immutable + monotonic.** Once `LD-0007` is allocated, that number is permanently associated with that blocker even if it's later marked `wontfix` or `superseded`. New blockers get the next available number, never a recycled one. The 4-digit padding gives 9 999 blockers per app — overflow is not a concern at human scale.
+5. **Cross-app aware display.** Always show the `app` field in the table view AND the focused-card view. A blocker that affects multiple apps lists each one separated by ` + ` (e.g. `auth + admin`).
+6. **Lifecycle integration:** when a blocker resolves to `resolved-confirmed`, scan `blockers.md` for any other blockers whose `dependsOn` field references the resolved blocker's `name`, and list them as "now potentially unblocked." Then offer to open the next round of work that the unblocked workstream(s) cover. Do NOT touch `wealth-migration.md` or any other plan file from this skill — surfacing the next step is enough; the user runs the actual work through normal session flow.
 
 ---
 
@@ -122,19 +171,21 @@ State transitions:
 ### Table row (list view)
 
 ```
-ID                              APP        TYPE                  WORKSTREAMS BLOCKED          STATUS
+ID         NAME                            APP        URGENCY  TYPE                 DAYS  WORKSTREAMS BLOCKED
 ```
 
-Fixed-width columns. Truncate workstreams if more than 3 fit (`W2.2.4, W3.3.4, W3.3.5 +1 more`).
+Fixed-width columns. Truncate workstreams if more than 3 fit (`W2.2.4, W3.3.4, W3.3.5 +1 more`). Truncate `type` to first 18 chars + `.` if needed.
 
 ### Focused card (single blocker)
 
 ```
-[<id>] <title>
+[<id>] <name> — <title>
   App(s):              <app> (or app1 + app2)
+  Urgency:             <P0|P1|P2|P3>
   Type:                <type>
-  Workstreams blocked: <comma-separated>
   Status:              <status>
+  Date added:          <YYYY-MM-DD> (<daysOpen> days ago)
+  Workstreams blocked: <comma-separated>
   Source:              <plan or doc reference>
 
   Needed:
@@ -162,35 +213,38 @@ Fixed-width columns. Truncate workstreams if more than 3 fit (`W2.2.4, W3.3.4, W
 
 ## Registry file format (`blockers.md`)
 
-Markdown with YAML blocks. The skill reads YAML between `---` fences and renders the surrounding markdown verbatim. Top of file holds the `## Configuration` section (a pointer to `blockers.config.yaml` for human reference); `## Blockers` holds one block per blocker; `## Resolution log` is append-only at the bottom.
+Markdown with YAML blocks. The skill reads YAML between ` ```yaml ` fences and renders the surrounding markdown verbatim. Top of file holds the `## Configuration` section (a pointer to `blockers.config.yaml` for human reference); `## Blockers` holds one block per blocker; `## Resolution log` is append-only at the bottom.
 
 A blocker entry:
 
 ````markdown
-## [id] Title here
+## [LD-0001] truelayer-sandbox-keys — TrueLayer sandbox API keys
 
 ```yaml
-id: W2.2.4-stripe-keys
-title: Public invoice pay route + Stripe handoff
-app: auth
+id: LD-0001
+name: truelayer-sandbox-keys
+title: TrueLayer sandbox API keys
+app: ledger
 type: env-var
+urgency: P2
 status: unresolved
-workstreams: [W2.2.4, W3.3.4, W3.3.5, W4.4.4]
+date: 2026-04-28
+workstreams: [W1.2.4]
 envVars:
-  - STRIPE_PUBLISHABLE_KEY
-  - STRIPE_SECRET_KEY
-  - STRIPE_WEBHOOK_SECRET
-source: ledger/docs/plans/wealth-migration.md § W2.2.4
+  - TRUELAYER_CLIENT_ID
+  - TRUELAYER_CLIENT_SECRET
+  - TRUELAYER_REDIRECT_URI
+source: ledger/docs/plans/wealth-migration.md § W1.2.4
 unblocks: |
-  Public invoice pay route, Stripe Connect onboarding, marketplace payment+payout, advisor per-seat billing.
+  W1.2.4 -- TrueLayer bank-feed provider port (UK + EU coverage via PSD2 Open Banking).
 needed: |
-  Sign up for a Stripe sandbox account at https://dashboard.stripe.com/test/apikeys, copy the publishable key, secret key, and webhook signing secret into auth/.env.
+  Sign up at https://console.truelayer.com (free sandbox tier), copy client_id and client_secret into ledger/.env.
 notes: |
-  The same Stripe account covers all four workstreams; different products/price IDs within the account.
+  Highest-leverage second provider after Plaid -- covers UK + 11 EU countries with one API.
 ```
 ````
 
-Body text below the YAML block is free-form notes editable by the user. The skill never overwrites it; only the YAML's `status` and `resolvedAt` fields.
+Body text below the YAML block is free-form notes editable by the user. The skill never overwrites it; only the YAML's `status`, `resolvedAt`, and `daysOpen` fields.
 
 ---
 
@@ -198,30 +252,36 @@ Body text below the YAML block is free-form notes editable by the user. The skil
 
 ```yaml
 # Apps in this workspace. Each entry maps an app key to its repo path
-# (relative to workspace root) and its env file (relative to workspace
-# root). The skill uses these to:
+# (relative to workspace root), its env file (relative to workspace
+# root), and a 2-letter uppercase prefix used for numerical blocker
+# ids. The skill uses these to:
 #   - validate that a blocker's `app:` field is known
 #   - locate the env file when running /blockers check on env-var blockers
+#   - allocate numerical ids (<prefix>-NNNN) per-app
 #   - render the env-var resolution target in the focused card
 
 apps:
   - key: ledger
+    prefix: LD          # 2-letter uppercase; must be unique across apps
     path: ./ledger
     envFile: ./ledger/.env
   - key: admin
+    prefix: AM
     path: ./admin
     envFile: ./admin/.env.local
   - key: auth
+    prefix: AU
     path: ./auth
     envFile: ./auth/.env
   # ... add one entry per app/repo in your workspace
 
 # Optional: where the registry file lives. Defaults to ./blockers.md.
-# Override only when you want the registry under e.g. ./docs/blockers.md.
 registry: ./blockers.md
 ```
 
-For single-repo projects, `apps` may have one entry with `key: app` and `path: .`; the skill works the same way.
+For single-repo projects, `apps` may have one entry with `key: app`, `prefix: AP`, `path: .`; the skill works the same way.
+
+**Prefix collision rule:** if two apps share a prefix, `/blockers add` refuses and asks the user to disambiguate.
 
 ---
 

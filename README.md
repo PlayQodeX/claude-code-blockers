@@ -21,7 +21,8 @@ cp -r /tmp/blockers/.claude/skills/blockers .claude/skills/
 cp /tmp/blockers/.claude/skills/blockers/template-config.yaml ./blockers.config.yaml
 cp /tmp/blockers/.claude/skills/blockers/template-blockers.md  ./blockers.md
 
-# 3. Edit blockers.config.yaml to list your apps + env file paths
+# 3. Edit blockers.config.yaml -- for each app set a unique 2-letter
+#    `prefix` plus the repo `path` and `envFile` paths
 # 4. Run /blockers in Claude Code -- the skill registers automatically
 ```
 
@@ -31,11 +32,35 @@ For a single-repo project, `blockers.config.yaml` has one app entry pointing at 
 
 | Command | What it does |
 |---|---|
-| `/blockers` | Table view of every unresolved blocker. |
-| `/blockers <id>` | Focus one blocker. Interactively resolve based on type. |
+| `/blockers` | Table view of every unresolved blocker, sorted by urgency (P0 first), then days-open desc within each band. |
+| `/blockers <id-or-name>` | Focus one blocker. Accepts the numerical id (`LD-0001`) or the human name (`stripe-sandbox-keys`). Interactively resolve based on type. |
 | `/blockers resolved` | Read-only resolved log. |
-| `/blockers add` | Interactive add-a-new-blocker flow. |
+| `/blockers add` | Interactive add-a-new-blocker flow. Auto-allocates the numerical id from the chosen app's prefix. |
 | `/blockers check` | Pure scan; no prompts. Auto-flips env-var blockers to `resolved-detected` when their vars appear in the configured env file. |
+
+## Blocker fields
+
+Every blocker carries:
+
+| Field | Purpose |
+|---|---|
+| `id` | Numerical app-prefixed id, e.g. `LD-0001`. Auto-allocated. Immutable + monotonic — once allocated, never reused. |
+| `name` | Human-readable slug, e.g. `stripe-sandbox-keys`. Used in `dependsOn` references and log lines. |
+| `title` | One-line description. |
+| `app` | App key from `blockers.config.yaml`. |
+| `type` | One of the five blocker types below. |
+| `urgency` | `P0` (critical) → `P3` (low). |
+| `status` | `unresolved` → `resolved-detected` → `resolved-confirmed` (also `superseded`, `wontfix`). |
+| `date` | Date the blocker was identified (`YYYY-MM-DD`). Set once; never edited. |
+| `daysOpen` | Computed live: today − `date` (or `resolvedAt` − `date` for resolved blockers). |
+| `workstreams`, `envVars`, `source`, `unblocks`, `needed`, `notes`, `dependsOn`, `resolvedAt` | See [`SKILL.md`](./.claude/skills/blockers/SKILL.md) for full spec. |
+
+## Urgency scale
+
+- **P0** — Critical. Production blocked, money on the line, or cannot ship anything.
+- **P1** — High. Blocks an active or near-term workstream (current quarter).
+- **P2** — Medium. Blocks a planned workstream (next quarter or two).
+- **P3** — Low. Blocks future / nice-to-have work; safe to defer indefinitely.
 
 ## Five blocker types
 
@@ -52,8 +77,9 @@ For a single-repo project, `blockers.config.yaml` has one app entry pointing at 
 - **Never writes secrets to disk or chat.** Refuses if you paste a secret value inline. Tells you to drop it into the env file directly, then re-run `/blockers check`. Specifically refuses Stripe (`sk_*`, `pk_*`), AWS (`AKIA*`, `ASIA*`), and any string >40 chars of mixed-case alphanumerics + base64 chars.
 - **Auto-detected resolution is provisional.** `resolved-detected` is the auto state from `/blockers check`; only your explicit confirmation flips it to `resolved-confirmed`. A stray env var should never silently mark a blocker done.
 - **Never deletes a blocker.** Resolution is a status flip + log append. The audit trail is load-bearing.
+- **Numerical ids are immutable + monotonic.** Once `LD-0007` is allocated, that number is permanently associated with that blocker even if it's later marked `wontfix` or `superseded`. New blockers always get the next available number.
 - **Always shows the app name.** Both in the table view and the focused-card view. A blocker that affects multiple apps lists each one separated by ` + `.
-- **Lifecycle integration.** When a blocker resolves to `resolved-confirmed`, the skill scans for other blockers that depend on it (via the `dependsOn` field) and lists them as "now potentially unblocked." Then offers to start the next round of work. Never auto-edits plan files or changelogs.
+- **Lifecycle integration.** When a blocker resolves to `resolved-confirmed`, the skill scans for other blockers that depend on it (via the `dependsOn` field — references the human `name`, not the numerical id) and lists them as "now potentially unblocked." Then offers to start the next round of work. Never auto-edits plan files or changelogs.
 
 ## Status values
 
@@ -71,7 +97,7 @@ any → superseded | wontfix (user)
 |---|---|---|
 | `.claude/skills/blockers/SKILL.md` | Skill | Read-only at runtime. |
 | `<workspace-root>/blockers.config.yaml` | You | Read-only at runtime. Edit by hand to add/remove apps. |
-| `<workspace-root>/blockers.md` | You + skill | Hand-seeded; the skill flips `status` + appends to the resolution log. Body text is never overwritten. |
+| `<workspace-root>/blockers.md` | You + skill | Hand-seeded; the skill flips `status` + `daysOpen` + appends to the resolution log. Body text is never overwritten. |
 | `<app>/.env` (or whatever you set) | You | Read-only. The skill never writes to env files. |
 
 ## Example configurations
@@ -79,6 +105,10 @@ any → superseded | wontfix (user)
 See [`examples/`](./examples) for:
 - `single-repo-config.yaml` — one app
 - `multi-repo-config.yaml` — monorepo with 8 apps (Atlas Labs pattern)
+
+## Changelog
+
+See [`CHANGELOG.md`](./CHANGELOG.md).
 
 ## License
 
