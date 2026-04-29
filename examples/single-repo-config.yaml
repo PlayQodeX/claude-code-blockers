@@ -1,0 +1,9 @@
+# Example /blockers config for a single-repo project.
+# Copy to <workspace-root>/blockers.config.yaml.
+
+apps:
+  - key: app
+    path: .
+    envFile: ./.env
+
+registry: ./blockers.md

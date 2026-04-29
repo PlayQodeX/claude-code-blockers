@@ -1,0 +1,28 @@
+# /blockers workspace config
+#
+# Copy this file to <workspace-root>/blockers.config.yaml and edit
+# the `apps` list to match your workspace. The /blockers skill reads
+# this on every invocation to validate blocker entries and to locate
+# env files when running `/blockers check`.
+
+apps:
+  # Each entry maps an app key (used in blocker `app:` fields) to its
+  # repo path (relative to workspace root) and its env file (also
+  # relative to workspace root). Add one entry per app/repo.
+  - key: app
+    path: .
+    envFile: ./.env
+  # Multi-repo example:
+  # - key: ledger
+  #   path: ./ledger
+  #   envFile: ./ledger/.env
+  # - key: admin
+  #   path: ./admin
+  #   envFile: ./admin/.env.local
+  # - key: auth
+  #   path: ./auth
+  #   envFile: ./auth/.env
+
+# Optional: where the registry file lives. Defaults to ./blockers.md.
+# Override only when you want the registry under e.g. ./docs/blockers.md.
+registry: ./blockers.md

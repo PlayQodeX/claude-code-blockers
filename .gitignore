@@ -1,0 +1,13 @@
+# Local registry instances should never be committed to the skill repo.
+# Users create their own blockers.md and blockers.config.yaml at their
+# own workspace root, not here.
+blockers.md
+blockers.config.yaml
+
+# Standard
+.DS_Store
+*.log
+node_modules/
+.env
+.env.*
+!.env.example
