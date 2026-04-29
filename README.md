@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="./assets/readme-banner.png" alt="claude-code-blockers" width="100%">
+</p>
+
 # claude-code-blockers
 
 A Claude Code skill that tracks **external blockers** — API keys, vendor selections, architectural decisions, regulatory engagements — that the assistant cannot resolve without information from outside the chat. Hand-curated registry, auto-detection of resolved env-var blockers, hard rule against ever writing secrets to disk or chat.
